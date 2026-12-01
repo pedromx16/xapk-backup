@@ -10,7 +10,7 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -25,17 +25,25 @@ import java.util.zip.ZipOutputStream
  */
 object BackupManager {
 
-    data class Result(val file: File, val skipped: Int)
-
     private class Entry(val name: String, val file: File?)
 
+    /** Nome sugerido no seletor de arquivos (o usuário pode editar). */
+    fun suggestedName(ctx: Context, app: ApplicationInfo): String {
+        val pm = ctx.packageManager
+        val pi = pm.getPackageInfo(app.packageName, 0)
+        val label = app.loadLabel(pm).toString()
+        return "${safe(label)}_${pi.versionName ?: pi.versionCode}.xapk"
+    }
+
+    /** Escreve o .xapk em [output]. Retorna quantos arquivos foram ignorados por falta de acesso. */
     fun backup(
         ctx: Context,
         app: ApplicationInfo,
         includeObb: Boolean,
         includeData: Boolean,
+        output: OutputStream,
         onProgress: (Int) -> Unit
-    ): Result {
+    ): Int {
         val pm = ctx.packageManager
         val pkg = app.packageName
         val pi = pm.getPackageInfo(pkg, 0)
@@ -86,24 +94,18 @@ object BackupManager {
         }
 
         // 4) Zip
-        val outDir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "XAPKBackup"
-        ).apply { mkdirs() }
-        val outFile = File(outDir, "${safe(label)}_${pi.versionName ?: pi.versionCode}.xapk")
-
         var skipped = 0
         var done = 0L
         val buf = ByteArray(64 * 1024)
 
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { zip ->
+        ZipOutputStream(BufferedOutputStream(output)).use { zip ->
             zip.setLevel(1) // rápido; APK/OBB já são comprimidos
             zip.putNextEntry(ZipEntry("manifest.json"))
             zip.write(manifest.toString(2).toByteArray())
             zip.closeEntry()
 
             for (e in all) {
-                if (e.file == null) { // pasta vazia/estrutura
+                if (e.file == null) { // pasta (inclusive vazia)
                     zip.putNextEntry(ZipEntry(e.name.trimEnd('/') + "/"))
                     zip.closeEntry()
                     continue
@@ -122,7 +124,7 @@ object BackupManager {
                 }
             }
         }
-        return Result(outFile, skipped)
+        return skipped
     }
 
     /** Percorre pasta e subpastas (inclusive vazias). */

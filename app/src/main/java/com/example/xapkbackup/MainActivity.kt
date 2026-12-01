@@ -1,8 +1,10 @@
 package com.example.xapkbackup
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -12,6 +14,7 @@ import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -27,6 +30,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
     private var busy = false
+
+    // App e opções escolhidos, aguardando o usuário definir pasta e nome do arquivo
+    private var pending: Triple<AppItem, Boolean, Boolean>? = null
+
+    private val saveLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val p = pending
+            pending = null
+            val uri = res.data?.data
+            if (res.resultCode == RESULT_OK && uri != null && p != null) {
+                runBackup(p.first, p.second, p.third, uri)
+            } else {
+                status.text = "Backup cancelado"
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,12 +119,20 @@ class MainActivity : AppCompatActivity() {
                 arrayOf("Incluir OBB (Android/obb)", "Incluir dados externos (Android/data)"),
                 checked
             ) { _, i, isChecked -> checked[i] = isChecked }
-            .setPositiveButton("Gerar backup") { _, _ -> runBackup(app, checked[0], checked[1]) }
+            .setPositiveButton("Escolher pasta e nome") { _, _ ->
+                pending = Triple(app, checked[0], checked[1])
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, BackupManager.suggestedName(this@MainActivity, app.info))
+                }
+                saveLauncher.launch(intent)
+            }
             .setNegativeButton("Cancelar", null)
             .show()
     }
 
-    private fun runBackup(app: AppItem, obb: Boolean, data: Boolean) {
+    private fun runBackup(app: AppItem, obb: Boolean, data: Boolean, uri: Uri) {
         busy = true
         progress.progress = 0
         progress.visibility = View.VISIBLE
@@ -114,16 +140,18 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    BackupManager.backup(this@MainActivity, app.info, obb, data) { p ->
+                    val out = contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Não foi possível abrir o destino")
+                    BackupManager.backup(this@MainActivity, app.info, obb, data, out) { p ->
                         runOnUiThread { progress.progress = p }
                     }
                 }
             }
             busy = false
             progress.visibility = View.GONE
-            result.onSuccess {
-                val extra = if (it.skipped > 0) " (${it.skipped} arquivos sem acesso foram ignorados)" else ""
-                status.text = "Pronto: ${it.file.absolutePath}$extra"
+            result.onSuccess { skipped ->
+                val extra = if (skipped > 0) " ($skipped arquivos sem acesso foram ignorados)" else ""
+                status.text = "Pronto! Salvo em: ${uri.lastPathSegment}$extra"
             }.onFailure {
                 status.text = "Erro: ${it.message}"
             }

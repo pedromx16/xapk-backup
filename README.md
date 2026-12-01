@@ -1,7 +1,7 @@
 # XAPK Backup (v1)
 
 Gera um backup .xapk de um app instalado: APK base + splits + OBB + Android/data.
-Saída: Download/XAPKBackup/<app>_<versão>.xapk
+Saída: você escolhe a pasta e o nome do arquivo (seletor do Android).
 
 ## Compilar
 1. Instale o Android Studio.
